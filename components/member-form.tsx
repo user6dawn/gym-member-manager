@@ -131,9 +131,13 @@ export function MemberForm() {
 
       // Create the user with the image URL if available
       // Database constraints will handle duplicate email/phone
+      // The id is generated here because the public role cannot read the row
+      // back after inserting it; the email action looks the member up by id.
+      const memberId = crypto.randomUUID();
       const { error: userError } = await supabase
         .from('users')
         .insert({
+          id: memberId,
           name: normalizedName,
           phone: normalizedPhone,
           email: normalizedEmail,
@@ -175,11 +179,7 @@ export function MemberForm() {
 
       // Send email notification
       try {
-        await sendNewUserEmail({
-          userName: values.name,
-          userPhone: values.phone,
-          userEmail: normalizedEmail
-        });
+        await sendNewUserEmail(memberId);
       } catch (emailError) {
         console.error('Failed to send email notification:', emailError);
         // Don't throw here - we don't want to affect the user experience

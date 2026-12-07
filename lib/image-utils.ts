@@ -109,3 +109,22 @@ export function blobToFile(blob: Blob, originalFile: File): File {
     lastModified: Date.now(),
   });
 }
+
+/**
+ * Get the object path inside a storage bucket from one of its public URLs,
+ * e.g. ".../storage/v1/object/public/gym.members/profiles/a.jpg" ->
+ * "profiles/a.jpg". Returns null for URLs that are not in that bucket.
+ */
+export function storagePathFromPublicUrl(url: string | null | undefined, bucket: string): string | null {
+  if (!url) return null;
+  try {
+    const marker = `/storage/v1/object/public/${bucket}/`;
+    const { pathname } = new URL(url);
+    const index = pathname.indexOf(marker);
+    if (index === -1) return null;
+    const path = decodeURIComponent(pathname.slice(index + marker.length));
+    return path || null;
+  } catch {
+    return null;
+  }
+}

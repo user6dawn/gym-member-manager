@@ -45,7 +45,10 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { MemberStatusToggle } from '@/components/member-status-toggle';
-import { validateImageFile, compressImage, blobToFile } from '@/lib/image-utils';
+import { addDaysToDateKey, gymDateKey } from '@/lib/gym-time';
+import { validateImageFile, compressImage, blobToFile, storagePathFromPublicUrl } from '@/lib/image-utils';
+
+const MEMBER_PHOTO_BUCKET = 'gym.members';
 
 type UserType = {
   id: string;
@@ -219,7 +222,7 @@ export default function UserProfile({
 
         const { error: uploadError } = await supabase
           .storage
-          .from('gym.members')
+          .from(MEMBER_PHOTO_BUCKET)
           .upload(filePath, compressedFile, {
             upsert: false,
             cacheControl: '31536000'
@@ -230,7 +233,7 @@ export default function UserProfile({
         // Get the public URL
         const { data: { publicUrl } } = supabase
           .storage
-          .from('gym.members')
+          .from(MEMBER_PHOTO_BUCKET)
           .getPublicUrl(filePath);
 
         // Update the user with the new image URL
@@ -240,6 +243,16 @@ export default function UserProfile({
           .eq('id', localUser.id);
 
         if (imageUpdateError) throw imageUpdateError;
+
+        // Remove the replaced photo so it isn't left publicly reachable.
+        // Best effort: the new photo is already saved.
+        const previousPhotoPath = storagePathFromPublicUrl(localUser.image_url, MEMBER_PHOTO_BUCKET);
+        if (previousPhotoPath && previousPhotoPath !== filePath) {
+          const { error: removeError } = await supabase.storage
+            .from(MEMBER_PHOTO_BUCKET)
+            .remove([previousPhotoPath]);
+          if (removeError) console.error('Error removing previous photo:', removeError);
+        }
 
         // Optimistic update
         setLocalUser({ ...localUser, image_url: publicUrl });
@@ -328,10 +341,9 @@ export default function UserProfile({
     try {
       setIsAddingSubscription(true);
 
-      const startDate = new Date();
-      const endDate = addDays(startDate, values.total_days);
-      const formattedStartDate = format(startDate, 'yyyy-MM-dd');
-      const formattedEndDate = format(endDate, 'yyyy-MM-dd');
+      // Dates are the gym's calendar days so they match the dashboard's "today".
+      const formattedStartDate = gymDateKey();
+      const formattedEndDate = addDaysToDateKey(formattedStartDate, values.total_days);
 
       // Optimistic update
       const previousSubscriptions = [...localSubscriptions];
@@ -375,6 +387,32 @@ export default function UserProfile({
       // Update with real data
       setLocalSubscriptions([data, ...previousSubscriptions]);
 
+      // A paid subscription activates the member. Persist it so the profile
+      // and dashboard agree after a reload.
+      if (!previousStatus) {
+        const { error: statusError } = await supabase
+          .from('users')
+          .update({ status: true })
+          .eq('id', localUser.id);
+
+        if (statusError) {
+          console.error('Error activating member:', statusError);
+          setCurrentStatus(previousStatus);
+          setLocalUser({ ...localUser, status: previousStatus });
+          toast({
+            title: "Subscription added, member still inactive",
+            description: "The subscription was saved, but the member could not be marked active. Use the status toggle to activate them.",
+            variant: "destructive",
+          });
+          subscriptionForm.reset({ total_days: 30, session: 'morning' });
+          setIsSubscriptionDialogOpen(false);
+          return;
+        }
+
+        // Keep the profile form in step so a later save doesn't revert it.
+        userForm.setValue('status', true);
+      }
+
       toast({
         title: "Subscription added",
         description: "The subscription has been added successfully.",
@@ -410,6 +448,16 @@ export default function UserProfile({
 
       if (error) throw error;
 
+      // Remove the member's photo now that the record is gone. Best effort:
+      // the deletion has already succeeded.
+      const photoPath = storagePathFromPublicUrl(localUser.image_url, MEMBER_PHOTO_BUCKET);
+      if (photoPath) {
+        const { error: removeError } = await supabase.storage
+          .from(MEMBER_PHOTO_BUCKET)
+          .remove([photoPath]);
+        if (removeError) console.error('Error removing member photo:', removeError);
+      }
+
       toast({
         title: "Member deleted",
         description: "The member has been deleted successfully.",
@@ -431,15 +479,32 @@ export default function UserProfile({
   };
 
   // Add real-time subscription to status changes
+  const resetUserForm = userForm.reset;
   useEffect(() => {
     const channel = supabase
       .channel('status_changes')
       .on('postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'users', filter: `id=eq.${localUser.id}` },
         (payload) => {
-          // Update local state with real-time changes
+          // Update local state with real-time changes. Fields the admin is
+          // editing here keep their edits; everything else follows the
+          // database, so a later save can't write stale values back.
           if (payload.new) {
-            setLocalUser(payload.new as UserType);
+            const updated = payload.new as UserType;
+            setLocalUser(updated);
+            setCurrentStatus(updated.status);
+            resetUserForm(
+              {
+                name: updated.name,
+                phone: updated.phone,
+                email: updated.email || '',
+                status: updated.status,
+                address: updated.address || '',
+                gender: updated.gender || '',
+                remarks: updated.remarks || '',
+              },
+              { keepDirtyValues: true },
+            );
           }
         }
       )
@@ -448,11 +513,11 @@ export default function UserProfile({
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [localUser.id, supabase]);
+  }, [localUser.id, supabase, resetUserForm]);
 
   const getMemberStatus = () => {
     if (!currentStatus) {
-      return subscriptions.length > 0 ? 
+      return localSubscriptions.length > 0 ? 
         { text: 'Inactive', variant: 'default' as const } : 
         { text: 'Inactive', variant: 'destructive' as const };
     }
@@ -879,7 +944,7 @@ export default function UserProfile({
                 </Dialog>
               </div>
               
-              {subscriptions.length === 0 ? (
+              {localSubscriptions.length === 0 ? (
                 <div className="py-8 text-center border rounded-lg">
                   <User className="h-12 w-12 mx-auto text-muted-foreground/50" />
                   <h3 className="mt-2 text-lg font-medium">No subscriptions yet</h3>

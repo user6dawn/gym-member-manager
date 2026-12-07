@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createServerClient } from '@/lib/supabase/server';
 import AdminUsersTable from '@/components/admin-users-table';
+import { gymDateKey } from '@/lib/gym-time';
 
 export const revalidate = 60; // Revalidate data every 60 seconds
 
@@ -44,10 +45,7 @@ export default async function AdminUsersPage() {
     );
   }
 
-  const now = new Date();
-  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map((part) => String(part).padStart(2, '0'))
-    .join('-');
+  const today = gymDateKey();
 
   const usersWithSubscriptionStatus = users.map((user) => {
     const subscriptions =
@@ -68,11 +66,18 @@ export default async function AdminUsersPage() {
           new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime(),
       )[0]?.payment_date ?? null;
 
-    const subscriptionStatus: 'active' | 'inactive' | 'expired' = latestSubscription
+    // Same rule as the dashboard: active means switched on AND holding an
+    // unexpired subscription. Switched off with days left counts as inactive.
+    const hasCurrentSubscription = latestSubscription
       ? latestSubscription.expiration_date.slice(0, 10) > today
-        ? 'active'
-        : 'expired'
-      : 'inactive';
+      : false;
+    const subscriptionStatus: 'active' | 'inactive' | 'expired' = !latestSubscription
+      ? 'inactive'
+      : !hasCurrentSubscription
+        ? 'expired'
+        : user.status
+          ? 'active'
+          : 'inactive';
 
     return {
       ...user,

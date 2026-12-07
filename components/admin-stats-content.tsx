@@ -21,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { addDaysToDateKey, gymDateKey } from '@/lib/gym-time';
 
 type TimeSeriesPoint = {
   date: string;
@@ -35,7 +36,7 @@ type SessionSlice = {
 type AdminStatsContentProps = {
   totalUsers: number;
   totalSubscriptions: number;
-  activeSubscriptions: number;
+  activeMembers: number;
   newUsers: number;
   newSubscriptions: number;
   userGrowth: TimeSeriesPoint[];
@@ -48,7 +49,7 @@ type RangeOption = 7 | 30 | 180;
 export default function AdminStatsContent({
   totalUsers,
   totalSubscriptions,
-  activeSubscriptions,
+  activeMembers,
   newUsers,
   newSubscriptions,
   userGrowth,
@@ -58,10 +59,10 @@ export default function AdminStatsContent({
   const [range, setRange] = useState<RangeOption>(30);
 
   const subscriptionStatusData = [
-    { name: 'Active', value: activeSubscriptions },
+    { name: 'Active', value: activeMembers },
     {
       name: 'Inactive',
-      value: Math.max(totalSubscriptions - activeSubscriptions, 0),
+      value: Math.max(totalUsers - activeMembers, 0),
     },
   ];
 
@@ -102,14 +103,10 @@ export default function AdminStatsContent({
 
   const filterByRange = (data: TimeSeriesPoint[], days: RangeOption) => {
     if (!data.length) return data;
-    const now = new Date();
-    const cutoff = new Date(now);
-    cutoff.setDate(now.getDate() - days + 1);
+    // Points are gym-local YYYY-MM-DD keys, so compare keys directly.
+    const cutoffKey = addDaysToDateKey(gymDateKey(), -days + 1);
 
-    return data.filter((point) => {
-      const d = new Date(point.date);
-      return d >= cutoff;
-    });
+    return data.filter((point) => point.date.slice(0, 10) >= cutoffKey);
   };
 
   const filteredUserGrowth = useMemo(
@@ -127,7 +124,7 @@ export default function AdminStatsContent({
 
   const dayTickFormatter = (value: string) => {
     const d = new Date(value);
-    return d.toLocaleDateString(undefined, { weekday: 'short' });
+    return d.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' });
   };
 
   const filteredSessionDistribution = sessionDistribution.filter((slice) => {
@@ -147,8 +144,8 @@ export default function AdminStatsContent({
           <p className="text-2xl font-bold">{totalSubscriptions}</p>
         </Card>
         <Card className="p-4 space-y-1">
-          <p className="text-sm text-muted-foreground">Active subscriptions</p>
-          <p className="text-2xl font-bold">{activeSubscriptions}</p>
+          <p className="text-sm text-muted-foreground">Active members</p>
+          <p className="text-2xl font-bold">{activeMembers}</p>
         </Card>
         <Card className="p-4 space-y-1">
           <p className="text-sm text-muted-foreground">Sign-up (last 30 days)</p>
@@ -244,9 +241,9 @@ export default function AdminStatsContent({
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-4 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold">Active vs inactive subscriptions</h2>
+            <h2 className="text-lg font-semibold">Active vs inactive members</h2>
             <p className="text-sm text-muted-foreground">
-              Distribution of current subscriptions
+              Members switched on with an unexpired subscription, out of all members
             </p>
           </div>
           <ChartContainer config={chartConfig}>

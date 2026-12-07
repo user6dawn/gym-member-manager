@@ -35,9 +35,11 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { gymDateKey } from '@/lib/gym-time';
 
 type Member = {
   id: string;
+  member_id: number;
   name: string;
   phone: string;
   email: string | null;
@@ -113,17 +115,16 @@ export default function DashboardContent({
   const [subscriptionFilter, setSubscriptionFilter] = useState<string>('all');
   const [sortOption, setSortOption] = useState<SortOption>(DEFAULT_SORT);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const now = new Date();
-  const todayDateKey = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map((part) => String(part).padStart(2, '0'))
-    .join('-');
+  const todayDateKey = gymDateKey();
 
   const filteredMembers = useMemo(() => {
     let result = [...initialMembers];
 
     if (searchQuery) {
-      const query = searchQuery.toLowerCase();
+      const query = searchQuery.trim().toLowerCase();
+      const memberNumberQuery = query.replace(/^#/, '');
       result = result.filter((member) =>
+        String(member.member_id).includes(memberNumberQuery) ||
         member.name.toLowerCase().includes(query) ||
         member.phone.toLowerCase().includes(query) ||
         (member.email && member.email.toLowerCase().includes(query))
@@ -520,8 +521,10 @@ export default function DashboardContent({
                       {renderMemberAvatar(member, index, daysLeft.tone)}
                       <div className="min-w-0 flex-1">
                         <p className="truncate font-medium leading-tight">{member.name}</p>
-                        {isAdmin && (
+                        {isAdmin ? (
                           <p className="truncate text-sm text-muted-foreground">{member.phone}</p>
+                        ) : (
+                          <p className="truncate text-sm text-muted-foreground tabular-nums">#{member.member_id}</p>
                         )}
                       </div>
                       {/* Mobile-only status + chevron */}

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createServerClient } from '@/lib/supabase/server';
 import AdminStatsContent from '@/components/admin-stats-content';
+import { addDaysToDateKey, gymDateKey, gymDayStartIso } from '@/lib/gym-time';
 
 type RecentUserRow = {
   created_at: string;
@@ -23,14 +24,10 @@ export default async function AdminStatsPage() {
     .single();
   if (roleError || role?.role !== 'admin') redirect('/admin/dashboard');
 
-  const now = new Date();
-  const range30Start = new Date(now);
-  range30Start.setDate(now.getDate() - 30);
-
-  const range180Start = new Date(now);
-  range180Start.setDate(now.getDate() - 180);
-
-  const todayDateOnly = now.toISOString().slice(0, 10);
+  // Day boundaries follow the gym's calendar, not the server's UTC day.
+  const todayDateOnly = gymDateKey();
+  const range30StartDate = addDaysToDateKey(todayDateOnly, -30);
+  const range180StartDate = addDaysToDateKey(todayDateOnly, -180);
 
   const { count: totalUsers } = await supabase
     .from('users')
@@ -40,36 +37,47 @@ export default async function AdminStatsPage() {
     .from('subscriptions')
     .select('*', { count: 'exact', head: true });
 
-  const { count: activeSubscriptions } = await supabase
-    .from('subscriptions')
-    .select('*', { count: 'exact', head: true })
-    .gt('expiration_date', todayDateOnly);
+  // Active members, counted the same way as the dashboard: switched on and
+  // holding at least one unexpired subscription. A member who renewed early
+  // has two unexpired rows but counts once.
+  const { data: switchedOnMembers } = await supabase
+    .from('users')
+    .select('id, subscriptions:subscriptions(expiration_date)')
+    .eq('status', true);
+
+  const activeMembers = (switchedOnMembers ?? []).filter((member) =>
+    ((member.subscriptions ?? []) as Array<{ expiration_date: string }>).some(
+      (subscription) => subscription.expiration_date.slice(0, 10) > todayDateOnly,
+    ),
+  ).length;
 
   const { count: newUsers } = await supabase
     .from('users')
     .select('*', { count: 'exact', head: true })
-    .gte('created_at', range30Start.toISOString());
+    .gte('created_at', gymDayStartIso(range30StartDate));
 
   const { count: newSubscriptions } = await supabase
     .from('subscriptions')
     .select('*', { count: 'exact', head: true })
-    .gte('payment_date', range30Start.toISOString().slice(0, 10));
+    .gte('payment_date', range30StartDate);
 
   const { data: recentUsers } = await supabase
     .from('users')
     .select('created_at')
-    .gte('created_at', range180Start.toISOString());
+    .gte('created_at', gymDayStartIso(range180StartDate));
 
   const { data: recentSubscriptions } = await supabase
     .from('subscriptions')
     .select('payment_date, session')
-    .gte('payment_date', range180Start.toISOString().slice(0, 10));
+    .gte('payment_date', range180StartDate);
 
   const aggregateByDate = (dates: string[] | null | undefined) => {
     const map = new Map<string, number>();
 
-    dates?.forEach((iso) => {
-      const key = iso.slice(0, 10);
+    dates?.forEach((value) => {
+      // payment_date is already a calendar date; created_at is a timestamp
+      // that is bucketed by the gym-local day it falls on.
+      const key = value.length <= 10 ? value : gymDateKey(new Date(value));
       map.set(key, (map.get(key) ?? 0) + 1);
     });
 
@@ -110,7 +118,7 @@ export default async function AdminStatsPage() {
       <AdminStatsContent
         totalUsers={totalUsers ?? 0}
         totalSubscriptions={totalSubscriptions ?? 0}
-        activeSubscriptions={activeSubscriptions ?? 0}
+        activeMembers={activeMembers}
         newUsers={newUsers ?? 0}
         newSubscriptions={newSubscriptions ?? 0}
         userGrowth={userGrowth}

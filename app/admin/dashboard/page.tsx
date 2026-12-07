@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import DashboardContent from '@/components/dashboard-content';
 import { Suspense } from 'react';
 import { DashboardSkeleton } from '@/components/skeletons';
+import { addDaysToDateKey, gymDateKey, gymDayStartIso } from '@/lib/gym-time';
 
 type DashboardSubscription = {
   expiration_date: string;
@@ -12,6 +13,7 @@ type DashboardSubscription = {
 
 type DashboardMember = {
   id: string;
+  member_id: number;
   name: string;
   phone: string;
   email: string | null;
@@ -52,6 +54,7 @@ export default async function DashboardPage() {
       .from('users')
       .select(`
         id,
+        member_id,
         name,
         phone,
         email,
@@ -99,6 +102,7 @@ export default async function DashboardPage() {
       );
       return {
         id: `frontdesk-${member.member_id}`,
+        member_id: member.member_id,
         name: member.name,
         phone: '',
         email: null,
@@ -109,14 +113,14 @@ export default async function DashboardPage() {
     });
   }
 
-  const now = new Date();
-  const todayDateOnly = now.toISOString().slice(0, 10);
+  // "Today" is the gym's calendar day, not the server's UTC day.
+  const todayDateOnly = gymDateKey();
 
   const { count: newUsersToday } = await dataClient
     .from('users')
     .select('*', { count: 'exact', head: true })
-    .gte('created_at', todayDateOnly)
-    .lt('created_at', new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString());
+    .gte('created_at', gymDayStartIso(todayDateOnly))
+    .lt('created_at', gymDayStartIso(addDaysToDateKey(todayDateOnly, 1)));
 
   const { count: newSubscriptionsToday } = await dataClient
     .from('subscriptions')

@@ -28,7 +28,8 @@ export function MemberStatusToggle({
 
   const handleStatusChange = async (newStatus: boolean) => {
     try {
-      if (!latestSubscription) {
+      // Activating needs a subscription; deactivating is always allowed.
+      if (newStatus && !latestSubscription) {
         toast({
           title: "No Subscription Found",
           description: "Please create a subscription before activating the member.",
